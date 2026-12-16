@@ -138,7 +138,6 @@ import {
 import { ResponsibleUserDenialNotice } from "../components/ResponsibleUserDenialNotice";
 import { RunWorkspaceRecoverySurface } from "../components/RunWorkspaceRecoverySurface";
 import { RunnerInspector } from "../components/RunnerInspector";
-import { HoneycombRunLink } from "../components/HoneycombRunLink";
 import { PluginSlotMount, usePluginSlots } from "@/plugins/slots";
 import {
   ProviderTraceStatusBadge,
@@ -3642,27 +3641,20 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType, adapterConfig, 
                 <Eye className="h-3.5 w-3.5 mr-1" />
                 Inspect run
               </Button>
-              {hasPluginRunToolbar ? (
-                paperclipDeveloperMode && canUseProviderTrace
-                  ? runToolbarSlots.map((slot) => (
-                    <PluginSlotMount
-                      key={`${slot.pluginId}:${slot.pluginVersion}:${slot.id}`}
-                      slot={slot}
-                      context={{
-                        companyId: run.companyId,
-                        entityType: "run",
-                        entityId: run.id,
-                      }}
-                      fallback={null}
-                    />
-                  ))
-                  : null
-              ) : (
-                <HoneycombRunLink
-                  runId={run.id}
-                  enabled={paperclipDeveloperMode && canUseProviderTrace}
-                />
-              )}
+              {hasPluginRunToolbar && paperclipDeveloperMode && canUseProviderTrace
+                ? runToolbarSlots.map((slot) => (
+                  <PluginSlotMount
+                    key={`${slot.pluginId}:${slot.pluginVersion}:${slot.id}`}
+                    slot={slot}
+                    context={{
+                      companyId: run.companyId,
+                      entityType: "run",
+                      entityId: run.id,
+                    }}
+                    fallback={null}
+                  />
+                ))
+                : null}
               {canRerunWithProviderTrace && !["queued", "running"].includes(run.status) ? (
                 <Button
                   variant="ghost"
