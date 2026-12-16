@@ -12,8 +12,6 @@ import { Link } from "@/lib/router";
 import { authApi } from "@/api/auth";
 import { queryKeys } from "@/lib/queryKeys";
 import { useCloudInstance } from "@/hooks/useCloudInstance";
-import { useCloudSidebarLinks } from "@/hooks/useCloudSidebarLinks";
-import { SidebarSlackFeedback } from "./SidebarSlackFeedback";
 import { useCanInviteCompanyMembers } from "@/hooks/useCompanyInviteAccess";
 import { useHiddenSettings } from "@/hooks/useHiddenSettings";
 import { useSignOut } from "@/hooks/useSignOut";
@@ -144,19 +142,11 @@ export function SidebarAccountMenu({
   const accountMenuActionError = accountMenuActionSlotsResult?.errorMessage ?? null;
   const hasPluginFooterAction = !footerActionError && footerActionSlots.length > 0;
   const hasPluginAccountMenuAction = !accountMenuActionError && accountMenuActionSlots.length > 0;
-  // On Cloud the shortcut exists only for the current stack's owner/admin and
-  // only once the stack metadata is known; the in-app Invites tab is never a
-  // fallback there because it drives a different invitation flow.
-  const { inviteUrl: cloudInviteUrl, slackFeedback } = useCloudSidebarLinks(cloud, {
-    enabled: !hasPluginFooterAction || !hasPluginAccountMenuAction,
-  });
   // Self-hosted invites need the `users:invite` grant. Offer the shortcut only
   // to boards with role-default access (company owner/admin/operator,
   // instance admins, local boards). The server checks the actual grants.
   const canInviteMembers = useCanInviteCompanyMembers(!isCloud);
-  const inviteHref = isCloud
-    ? (hasPluginAccountMenuAction ? null : cloudInviteUrl)
-    : canInviteMembers ? INVITES_PATH : null;
+  const inviteHref = !isCloud && canInviteMembers ? INVITES_PATH : null;
   const showInvite =
     hiddenSettingsLoaded &&
     inviteHref !== null &&
@@ -315,8 +305,8 @@ export function SidebarAccountMenu({
           </div>
         </PopoverContent>
         </Popover>
-        {hasPluginFooterAction ? (
-          footerActionSlots.map((slot) => (
+        {hasPluginFooterAction
+          ? footerActionSlots.map((slot) => (
             <PluginSlotMount
               key={`${slot.pluginId}:${slot.pluginVersion}:${slot.id}`}
               slot={slot}
@@ -330,9 +320,7 @@ export function SidebarAccountMenu({
               fallback={null}
             />
           ))
-        ) : slackFeedback ? (
-          <SidebarSlackFeedback feedback={slackFeedback} className="hover:bg-accent/50" />
-        ) : null}
+          : null}
         {!isCloud ? (
           <Tooltip>
             <TooltipTrigger asChild>
