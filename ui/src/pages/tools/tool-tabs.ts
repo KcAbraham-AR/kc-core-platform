@@ -1,6 +1,5 @@
 import {
   ClipboardPaste,
-  FlaskConical,
   Layers,
   Network,
 } from "lucide-react";
@@ -30,7 +29,6 @@ export const ADVANCED_TABS = [
 export const DEVELOPER_TABS = [
   { key: "gateways", label: "Gateways", icon: Network },
   { key: "profiles", label: "Profiles", icon: Layers },
-  { key: "smoke-lab", label: "Smoke Lab", icon: FlaskConical },
 ] as const;
 
 export const TOOL_TABS = [...ADVANCED_TABS, ...DEVELOPER_TABS] as const;
@@ -42,6 +40,6 @@ export function isAdvancedSetupTab(tab: ToolTabKey): boolean {
 }
 
 /** Developer tabs hidden behind an experimental flag (gated in the sidebar). */
-export function isExperimentalToolTab(tab: ToolTabKey): boolean {
-  return tab === "smoke-lab";
+export function isExperimentalToolTab(_tab: ToolTabKey): boolean {
+  return false;
 }
