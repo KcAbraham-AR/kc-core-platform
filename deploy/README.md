@@ -53,6 +53,6 @@ systemctl --user start kc-core-pg-backup.service && systemctl --user restart kc-
 
 ## Agentes
 
-- **Hermes** (`hermes_local`): `~/.local/bin/hermes`, modelo `qwen4-256k` (Qwen4 en 127.0.0.1:8083 vía `~/.hermes/config.yaml`), `maxConcurrentRuns: 1`, cwd `workspaces/hermes`.
+- **Hermes** (`hermes_local`): `~/.local/bin/hermes` con el perfil **`kccore`** (`HERMES_HOME=~/.hermes/profiles/kccore` en el env del agente), modelo `qwen4-256k` (Qwen4 en 127.0.0.1:8083), `quiet: true`, `maxConcurrentRuns: 1`, cwd `workspaces/hermes`. El perfil `kccore` se clonó del default sin canales de mensajería y usa `terminal.backend: local`: el sandbox docker del default no alcanza 127.0.0.1:3100. El perfil default no se modifica.
 - **Claude Code** (`claude_local`, runner legacy, `engine: cli`): sesión OAuth de slayerkine, sin API key, `maxConcurrentRuns: 1`, cwd `workspaces/claude`. El engine ACP empaquetado no resuelve en una instalación desde código.
 - Codex: no conectado.
