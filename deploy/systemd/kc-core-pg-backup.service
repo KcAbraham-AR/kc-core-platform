@@ -1,0 +1,7 @@
+[Unit]
+Description=KC Core platform: pg_dump of kc-core-postgres
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/kc-core-platform/deploy/bin/pg-backup.sh

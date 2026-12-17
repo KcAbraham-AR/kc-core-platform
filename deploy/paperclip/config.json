@@ -1,0 +1,21 @@
+{
+  "$meta": { "version": 1, "updatedAt": "2026-12-17T00:00:00.000Z", "source": "configure" },
+  "database": {
+    "mode": "postgres",
+    "backup": { "enabled": false, "intervalMinutes": 60, "retentionDays": 7, "dir": "~/.paperclip/instances/default/data/backups" }
+  },
+  "logging": { "mode": "file", "logDir": "~/.paperclip/instances/default/logs" },
+  "server": {
+    "deploymentMode": "authenticated",
+    "exposure": "private",
+    "bind": "loopback",
+    "host": "127.0.0.1",
+    "port": 3100,
+    "allowedHostnames": ["zap32.tail1f65ed.ts.net"],
+    "serveUi": true
+  },
+  "auth": { "baseUrlMode": "auto", "disableSignUp": false },
+  "telemetry": { "enabled": false },
+  "storage": { "provider": "local_disk", "localDisk": { "baseDir": "~/.paperclip/instances/default/data/storage" } },
+  "secrets": { "provider": "local_encrypted", "strictMode": true, "localEncrypted": { "keyFilePath": "~/.paperclip/instances/default/secrets/master.key" } }
+}
