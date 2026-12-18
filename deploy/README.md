@@ -60,3 +60,7 @@ systemctl --user start kc-core-pg-backup.service && systemctl --user restart kc-
 ## Nota de prueba
 
 Esto es una nota de prueba agregada por la orquestación kc/prueba-orquestacion.
+
+## Segunda nota de prueba
+
+Esto es la segunda línea de prueba agregada por la orquestación kc/prueba-aprobacion.
