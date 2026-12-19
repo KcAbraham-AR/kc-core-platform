@@ -190,6 +190,56 @@ def find_bypass(cmd):
     return None
 
 
+REDIRECTS = {"<", ">", ">>", "<<", "<<<", "<>", ">&", "<&"}
+
+
+def simple_commands(cmd):
+    """Lista de comandos simples: (palabras, entrada) por cada uno.
+
+    `palabras` empieza en el programa (sin asignaciones `X=1`, palabras como
+    `then`/`do` ni envoltorios como `env`, `nohup`, `timeout 5`), sin las
+    redirecciones. `entrada` dice de dónde lee stdin: "pipe" si viene de una
+    tubería, "heredoc" (`<<`, `<<<`), la ruta de `< archivo`, o None.
+    Lanza ValueError si no se puede analizar (el hook bloquea).
+    """
+    toks = _tokens(cmd)
+    segs, cur, prev = [], [], None
+    for t in toks + [";"]:
+        if t in OPERATORS or t in ("$", "$("):
+            if cur:
+                segs.append((cur, prev))
+            cur, prev = [], t
+        else:
+            cur.append(t)
+    result = []
+    for seg, op in segs:
+        words, stdin, k = [], "pipe" if op in ("|", "|&") else None, 0
+        while k < len(seg):
+            t = seg[k]
+            if t in REDIRECTS:
+                target = seg[k + 1] if k + 1 < len(seg) else None
+                if t in ("<<", "<<<"):
+                    stdin = "heredoc"
+                elif t == "<" and target is not None:
+                    stdin = target
+                k += 2
+                continue
+            words.append(t)
+            k += 1
+        while words and (words[0] in RESET_WORDS or ASSIGNMENT.match(words[0])):
+            words.pop(0)
+        while words and os.path.basename(words[0]) in WRAPPERS:
+            words.pop(0)
+            while words and (words[0].startswith("-") or re.fullmatch(r"[0-9.]+[smhd]?", words[0])
+                             or ASSIGNMENT.match(words[0])):
+                opt = words.pop(0)
+                if opt in WRAPPER_OPTS_WITH_ARG and words:
+                    words.pop(0)
+        if words:
+            result.append((words, stdin))
+    return result
+
+
 if __name__ == "__main__":
     import sys
     reason = find_bypass(sys.stdin.read())

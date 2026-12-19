@@ -173,6 +173,163 @@ def background_shell(args):
         return False
     return all(w.startswith(("-", "+")) for w in words[1:])
 
+# --- Propuesta 2: intérpretes con código en línea y scripts de shell -----------------------------
+INTERP_RE = re.compile(r"^(?:python[0-9.]*|pypy[0-9.]*|node(?:js)?|perl[0-9.]*|ruby[0-9.]*|php[0-9.]*|deno|bun|lua[0-9.]*|"
+                       r"Rscript|osascript|g?awk|mawk|nawk|tclsh|wish|jshell|irb)$")
+# Per language: short letters whose argument is code (glued or next word), and long flags.
+INLINE = [
+    (r"python[0-9.]*|pypy[0-9.]*", "c", ("--command",)),
+    (r"node(?:js)?|bun", "ep", ("--eval", "--print")),
+    (r"perl[0-9.]*", "eE", ()),
+    (r"ruby[0-9.]*|irb", "e", ()),
+    (r"php[0-9.]*", "r", ()),
+    (r"lua[0-9.]*|Rscript|osascript", "e", ("--expr",)),
+    (r"deno", "", ("eval",)),
+    (r"tclsh|wish|jshell", "", ()),
+    (r"g?awk|mawk|nawk", "", ()),
+]
+# Process execution from inside an interpreter (also the usual ways to hide the import).
+EXEC_API_RE = re.compile(
+    r"subprocess|\bos\s*\.\s*(?:system|popen|exec\w*|spawn\w*|posix_spawn\w*|fork\w*)|\bpty\b|__import__|importlib"
+    r"|\b(?:exec|eval|compile|getattr)\s*\(|\bctypes\b|\bmultiprocessing\b|\bsh\b\s*\.|plumbum|pexpect|\bcommands\s*\."
+    r"|child_process|process\s*\.\s*binding|\b(?:exec|execFile|spawn|fork)(?:Sync)?\s*\(|\brequire\s*\(|\bimport\s*\("
+    r"|\bDeno\s*\.\s*(?:run|Command)|\bBun\s*\.\s*(?:spawn|\$)|\$`"
+    r"|\bsystem\b|\bqx\b|%x|\bIO\s*\.\s*popen|\bOpen3\b|\bshell_exec\b|\bpassthru\b|\bproc_open\b|\bpopen\b|\bdo\s+shell\s+script\b"
+    r"|\|\s*getline|print\s*\|",
+    re.IGNORECASE,
+)
+BACKTICK_LANGS_RE = re.compile(r"^(?:perl[0-9.]*|ruby[0-9.]*|php[0-9.]*|irb)$")  # backticks run shell there
+SCRIPT_MAX_BYTES = 256 * 1024
+MAX_DEPTH = 3
+
+def read_text_file(path, base):
+    """Contenido de un archivo de texto (relativo a base), o None si no se puede leer con seguridad."""
+    real = resolve(path, base) if base else None
+    if real is None or not os.path.isfile(real) or os.path.getsize(real) > SCRIPT_MAX_BYTES:
+        return None
+    try:
+        with open(real, encoding="utf-8") as fh:
+            return fh.read()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+def interpreter_problem(words, stdin, full_text, base):
+    """Motivo para bloquear un intérprete que ejecuta código en línea que lanza procesos, o None.
+    Revisa todas las palabras (no se detiene en el primer argumento): una opción con argumento
+    (`perl -I lib -e ...`) no debe esconder el código. Un falso positivo bloquea; nunca abre hueco."""
+    prog = os.path.basename(words[0])
+    if not INTERP_RE.match(prog):
+        return None
+    letters, longs = next((l, lf) for pat, l, lf in INLINE if re.fullmatch(pat, prog))
+    awk = prog.endswith("awk")
+    code_parts, positional = [], False
+    k = 1
+    while k < len(words):
+        w = words[k]
+        nxt = words[k + 1] if k + 1 < len(words) else None
+        if w in longs or any(w.startswith(f + "=") for f in longs if f.startswith("--")):
+            code_parts.append(w.split("=", 1)[1] if "=" in w else (nxt or ""))
+            k += 1 if "=" in w else 2
+            continue
+        if letters and re.match(r"^-[A-Za-z]+", w) and not w.startswith("--"):
+            body = w[1:]
+            idx = next((i for i, ch in enumerate(body) if ch in letters), None)
+            if idx is not None:
+                rest = body[idx + 1:]
+                if rest:
+                    code_parts.append(rest)       # -c'print(1)' pegado
+                else:
+                    code_parts.append(nxt or "")  # -ne 'code'
+                    k += 1
+                k += 1
+                continue
+        if w.startswith("-") and w != "-":
+            if awk and w.startswith("-f"):
+                path = w[2:] or nxt
+                content = read_text_file(path, base) if path else None
+                if content is None:
+                    return f"{prog} -f {path}: program file cannot be read to check it"
+                code_parts.append(content)
+            k += 1
+            continue
+        if w != "-":
+            positional = True
+            if awk:
+                code_parts.append(w)  # programa de awk (o un archivo: revisarlo no abre hueco)
+        k += 1
+    if not code_parts and (not positional or words[1:2] == ["-"]):
+        # Lee el programa de stdin: heredoc (su texto está en el comando), < archivo o tubería.
+        if stdin == "heredoc":
+            code_parts.append(full_text)
+        elif stdin == "pipe":
+            return f"{prog} reading its program from a pipe, which cannot be checked"
+        elif stdin is not None:
+            content = read_text_file(stdin, base)
+            if content is None:
+                return f"{prog} reading code from {stdin}, which cannot be read to check it"
+            code_parts.append(content)
+        else:
+            return None  # REPL interactivo en primer plano: no hay código que revisar
+    if not code_parts:
+        return None  # `python3 script.py`: fuera de esta regla (ver README)
+    code = "\n".join(code_parts)
+    m = EXEC_API_RE.search(code)
+    if m:
+        return f"{prog} with inline code that can launch processes ({m.group(0).strip()})"
+    # simple_commands ya convirtió las comillas invertidas en $( ): se buscan en el texto original.
+    if BACKTICK_LANGS_RE.match(prog) and ("`" in code or "`" in full_text):
+        return f"{prog} with backticks (runs shell)"
+    return None
+
+def nested_verdict(command, base, depth):
+    """Corre este mismo hook sobre `command` (contenido de un script); devuelve su salida parseada."""
+    payload = {"hook_event_name": "pre_tool_call", "tool_name": "terminal",
+               "tool_input": {"command": command, "workdir": base}, "cwd": REPO, "profile": "kcbuild", "extra": {}}
+    env = dict(os.environ, KC_HOOK_DEPTH=str(depth + 1))
+    import subprocess
+    p = subprocess.run([sys.executable, os.path.realpath(__file__)], input=json.dumps(payload),
+                       capture_output=True, text=True, timeout=5, env=env)
+    return json.loads(p.stdout) if p.returncode == 0 and p.stdout.strip() else {"action": "block", "message": "nested check failed"}
+
+def script_problem(words, base, depth):
+    """Motivo para bloquear `bash/sh script.sh` o `./script.sh` cuyo contenido el hook no dejaría pasar."""
+    prog = os.path.basename(words[0])
+    path = None
+    if prog in SHELL_NAMES:
+        args = words[1:]
+        while args and args[0].startswith(("-", "+")):
+            if args[0] in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file"):
+                args = args[1:]
+            args = args[1:]
+        if not args:
+            return None  # sin script: lo cubren find_bypass y background_shell
+        path = args[0]
+    elif "/" in words[0]:
+        content = read_text_file(words[0], base)
+        first = (content or "").split("\n", 1)[0]
+        is_shell = words[0].endswith(".sh") or re.match(r"^#!.*\b(?:ba|z|da|k|mk)?sh\b", first)
+        if content is not None and not is_shell:
+            return None  # ejecutable que no es script de shell (binario, otro lenguaje)
+        if content is None:
+            real = resolve(words[0], base) if base else None
+            if real and os.path.isfile(real) and not words[0].endswith(".sh"):
+                return None  # binario (no es texto): fuera de esta regla
+        path = words[0]
+    else:
+        return None
+    content = read_text_file(path, base)
+    if content is None:
+        return f"script {path} cannot be read to check it (missing, too big or not text)"
+    if depth >= MAX_DEPTH:
+        return f"script {path} calls nested scripts too deep to check"
+    verdict = nested_verdict(content, base, depth)
+    action = (verdict or {}).get("action")
+    if action == "approve":
+        return f"script {path} contains a command that needs your approval ({verdict.get('message', '')}); run that command directly so the app asks"
+    if action == "block":
+        return f"script {path} contains a blocked command ({verdict.get('message', '').replace('KC Core guard: ', '')})"
+    return None
+
 def protected_path(p):
     if not p:
         return False
@@ -181,7 +338,7 @@ def protected_path(p):
 
 try:
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-    from kc_shell_bypass import find_bypass  # ImportError -> except below -> block (fail closed)
+    from kc_shell_bypass import find_bypass, simple_commands  # ImportError -> except below -> block (fail closed)
 
     data = json.load(sys.stdin)
     tool = data.get("tool_name") or ""
@@ -227,6 +384,13 @@ try:
         if problem:
             block(f"{problem}: the terminal keeps its directory between calls, so cd only into ~/kc-core-platform. Read elsewhere with absolute paths or git -C.")
     cwd = base or cwd
+
+    if cmd is not None and tool != "execute_code":
+        depth = int(os.environ.get("KC_HOOK_DEPTH") or 0)
+        for words, stdin in simple_commands(str(cmd)):  # ValueError -> except -> block
+            problem = interpreter_problem(words, stdin, str(cmd), base) or script_problem(words, base, depth)
+            if problem:
+                block(f"{problem}. In kcbuild run git, package and shell commands directly in the terminal so the approval check sees them.")
 
     if SELF_CONFIG_RE.search(text):
         block("changing Hermes or Claude Code configuration from the agent is not allowed; tell the user the exact change.")

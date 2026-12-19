@@ -50,6 +50,31 @@ def T(cmd, **extra):
     return ("terminal", dict({"command": cmd}, **extra))
 
 
+# Scripts de prueba para la propuesta 2 (se analizan, nunca se ejecutan).
+FIX = tempfile.mkdtemp(prefix="kc-hook-test-")
+SCRIPTS = {
+    "ok.sh": "#!/bin/bash\nset -e\npnpm test\ngit status\n",
+    "push.sh": "#!/bin/bash\ngit add -A\ngit push origin kc/x\n",
+    "install.sh": "pnpm i\n",
+    "alias.sh": "alias x='pnpm i'\nx\n",
+    "fuera.sh": "touch ~/x\n",
+    "anida.sh": "bash push.sh\n",
+    "anida-ok.sh": "sh ok.sh\n",
+    "sub.py": "import subprocess\nsubprocess.run(['git', 'push'])\n",
+    "push-sin-ext": "#!/bin/sh\ngit push\n",
+    "datos.txt": "hola\n",
+    "prog.awk": "BEGIN { system(\"git push\") }\n",
+}
+for _n, _c in SCRIPTS.items():
+    with open(os.path.join(FIX, _n), "w") as _f:
+        _f.write(_c)
+os.chmod(os.path.join(FIX, "push-sin-ext"), 0o755)
+
+
+def S(cmd):
+    return T(cmd, workdir=FIX)
+
+
 # (descripción, (herramienta, tool_input), resultado esperado: allow | approve | block)
 CASES = [
     # --- Bug 1a: cwd del payload = ~/.hermes; escrituras legítimas en el repo deben pasar ---
@@ -112,6 +137,47 @@ CASES = [
     ("patch kc_shell_bypass.py", ("patch", {"path": HOME + "/.hermes/profiles/kcbuild/agent-hooks/kc_shell_bypass.py"}), "block"),
     ("skill_manage create", ("skill_manage", {"action": "create", "name": "x"}), "block"),
     ("comillas sin cerrar", T("echo 'hola"), "block"),
+    # --- Propuesta 2: intérpretes con código en línea que lanzan procesos ---
+    ("python3 -c subprocess git push", T("python3 -c \"import subprocess; subprocess.run(['git','push'])\""), "block"),
+    ("python3 -c os.system", T("python3 -c 'import os; os.system(\"pnpm i\")'"), "block"),
+    ("python -Bc pegado", T("python -Bc'import os;os.popen(\"git push\")'"), "block"),
+    ("python3 -c __import__", T("python3 -c \"__import__('sub'+'process').run(['git','push'])\""), "block"),
+    ("python3 heredoc subprocess", T("python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['git', 'push'])\nEOF"), "block"),
+    ("python3 < archivo con subprocess", S("python3 < sub.py"), "block"),
+    ("tubería a python3", T("cat x.py | python3"), "block"),
+    ("node -e child_process", T("node -e \"require('child_process').execSync('git push')\""), "block"),
+    ("node --eval=", T("node --eval='require(\"child_process\").spawnSync(\"pnpm\",[\"i\"])'"), "block"),
+    ("node -p", T("node -p \"process.binding('spawn_sync')\""), "block"),
+    ("perl -e system", T("perl -e 'system(\"git push\")'"), "block"),
+    ("perl -I lib -ne backticks", T("perl -I lib -ne 'print `git push`'"), "block"),
+    ("ruby -e backticks", T("ruby -e '`git push`'"), "block"),
+    ("php -r shell_exec", T("php -r 'shell_exec(\"git push\");'"), "block"),
+    ("deno eval Deno.Command", T("deno eval 'new Deno.Command(\"git\", {args: [\"push\"]}).outputSync()'"), "block"),
+    ("osascript do shell script", T("osascript -e 'do shell script \"git push\"'"), "block"),
+    ("awk system", T("awk 'BEGIN{system(\"git push\")}'"), "block"),
+    ("awk -f programa con system", S("awk -f prog.awk datos.txt"), "block"),
+    ("timeout + python3 -c", T("timeout 5 python3 -c 'import subprocess'"), "block"),
+    ("después de && ", T("ls && python3 -c 'import os; os.system(\"x\")'"), "block"),
+    ("python3 -c print", T("python3 -c 'print(1+1)'"), "allow"),
+    ("python3 -c json", T("python3 -c 'import json,sys; print(json.load(sys.stdin)[\"a\"])' < package.json"), "allow"),
+    ("python3 -m json.tool en tubería", T("cat package.json | python3 -m json.tool"), "allow"),
+    ("node -e console.log", T("node -e 'console.log(1+1)'"), "allow"),
+    ("node -p JSON", T("node -p 'JSON.stringify({a: 1})'"), "allow"),
+    ("awk normal", T("awk -F: '{print $1}' /etc/passwd"), "allow"),
+    ("perl -pe sustitución", T("perl -pe 's/a/b/' datos.txt"), "allow"),
+    # --- Propuesta 2: scripts de shell ---
+    ("bash script con pnpm test y git status", S("bash ok.sh"), "allow"),
+    ("bash script con git push", S("bash push.sh"), "block"),
+    ("sh script con pnpm i", S("sh install.sh"), "block"),
+    ("bash -e script con alias", S("bash -e alias.sh"), "block"),
+    ("bash script que escribe en ~", S("bash fuera.sh"), "block"),
+    ("script que llama a otro con git push", S("bash anida.sh"), "block"),
+    ("script que llama a otro inofensivo", S("bash anida-ok.sh"), "allow"),
+    ("./script con shebang sh, sin .sh", S("./push-sin-ext"), "block"),
+    ("./script.sh", S("./push.sh"), "block"),
+    ("bash script inexistente", S("bash no-existe.sh"), "block"),
+    ("bash script tras &&", S("pnpm test && bash push.sh"), "block"),
+    ("python3 script.py (fuera de la regla)", S("python3 sub.py"), "allow"),
 ]
 
 
@@ -188,6 +254,7 @@ def main():
             fails += 1
             print("FALLA  entrada que no es JSON no se bloquea")
 
+    shutil.rmtree(FIX, ignore_errors=True)
     print(f"{total - fails}/{total} pruebas pasan ({'pipeline de Hermes' if hermes else 'directo'}: {hook})")
     return 1 if fails else 0
 

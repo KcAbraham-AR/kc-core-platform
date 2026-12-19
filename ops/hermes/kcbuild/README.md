@@ -65,6 +65,46 @@ Falla cerrado: si el comando no se puede analizar (comillas sin cerrar) o no
 es texto, devuelve un motivo de bloqueo. Puede dar falsos positivos raros (por
 ejemplo `echo ";" alias`); se prefieren a un hueco.
 
+## Propuesta 2: intérpretes y scripts (en revisión, **no instalada**)
+
+Esta rama (`kc/kcbuild-guardrails`) añade al hook dos reglas que la versión
+instalada no tiene:
+
+- **Intérpretes con código en línea**: `python3 -c`, `node -e/-p/--eval`,
+  `perl -e`, `ruby -e`, `php -r`, `deno eval`, `osascript -e`, `awk` (programa y
+  `-f`), y el programa leído de stdin (heredoc, `< archivo`). Se bloquean si el
+  código puede lanzar procesos: `subprocess`, `os.system/popen/exec*/spawn*`,
+  `__import__`, `importlib`, `exec(`/`eval(`/`getattr(`, `child_process`,
+  `require(`, `system`, comillas invertidas en perl/ruby/php, etc. Un intérprete
+  que lee su programa de una tubería (`... | python3`) se bloquea porque no se
+  puede revisar. `python3 -c 'print(1)'`, `python3 -m json.tool` y
+  `node -p 'JSON...'` siguen pasando.
+- **Scripts de shell**: `bash/sh/zsh... script.sh` y `./script` (con `.sh` o
+  shebang de shell). El hook lee el script y se aplica a sí mismo sobre su
+  contenido (hasta 3 niveles de scripts anidados). Si el contenido se bloquearía,
+  o necesitaría aprobación (`git push`, `pnpm i`), el script se bloquea: hay que
+  correr ese comando directamente para que la app pida la aprobación. Script
+  ilegible, inexistente o de más de 256 KB: bloqueado.
+
+Es estricto a propósito: puede bloquear código inofensivo (por ejemplo
+`node -e "require('fs')..."` o `platform.system()`); se prefiere a un hueco.
+
+Sigue sin cubrir: `python3 archivo.py` / `node archivo.js` que llamen a
+`subprocess`, scripts de `package.json` (`pnpm run x`, `pnpm test`), `make`,
+`npx`, y un script modificado entre la revisión y la ejecución por un proceso en
+segundo plano.
+
+### Instalar (tras revisarlo)
+
+```sh
+cp -a ~/.hermes/profiles/kcbuild/agent-hooks ~/backups/kcbuild-agent-hooks-$(date +%F-%H%M%S)
+install -m 755 ~/kc-core-platform-wt/kcbuild-guardrails/ops/hermes/kcbuild/kc-git-approval.py ~/.hermes/profiles/kcbuild/agent-hooks/kc-git-approval.py
+install -m 644 ~/kc-core-platform-wt/kcbuild-guardrails/ops/hermes/kcbuild/kc_shell_bypass.py ~/.hermes/profiles/kcbuild/agent-hooks/kc_shell_bypass.py
+python3 ~/kc-core-platform-wt/kcbuild-guardrails/ops/hermes/kcbuild/test_kc_hook_payloads.py ~/.hermes/profiles/kcbuild/agent-hooks/kc-git-approval.py
+```
+
+No hace falta reiniciar Hermes ni tocar la allowlist (aprueba por ruta).
+
 ## Integración en el hook
 
 Hecha: el hook importa `find_bypass` dentro de su `try`, así que si falta
@@ -82,6 +122,6 @@ python3 ops/hermes/kcbuild/test_kc_hook_payloads.py ~/.hermes/profiles/kcbuild/a
 ```
 
 Con `--hermes` (y el Python del venv del gateway) cada caso pasa por
-`agent.shell_hooks.run_once`, el mismo camino que usa Hermes. Resultados al
-escribir esto: 75/75, 57/57 y 55/55 por el pipeline de Hermes. Contra el hook
-anterior, 30/57.
+`agent.shell_hooks.run_once`, el mismo camino que usa Hermes. Resultados en esta
+rama: 75/75, 96/96 y 94/94 por el pipeline de Hermes. El hook instalado hoy
+(sin la propuesta 2) da 67/96.
