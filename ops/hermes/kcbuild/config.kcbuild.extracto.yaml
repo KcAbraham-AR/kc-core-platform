@@ -1,0 +1,30 @@
+# Extracto de ~/.hermes/profiles/kcbuild/config.yaml (solo terminal y hooks).
+# No es un config completo: no lo copies encima del original. Sin credenciales.
+# Fuente: config.yaml del 2026-12-18 02:50 (_config_version 59).
+
+terminal:
+  backend: local
+  cwd: /home/slayerkine/kc-core-platform
+  timeout: 180
+  home_mode: auto
+  docker_mount_cwd_to_workspace: false
+  lifetime_seconds: 300
+  process_wait_auto_notify: true
+  client_env_passthrough: []
+  container_cpu: 1
+  container_memory: 5120
+  container_disk: 51200
+  container_persistent: false
+  docker_network: false
+  docker_volumes:
+    - /srv/ai-lab/workspaces:/workspace/projects
+  docker_persist_across_processes: false
+
+# KC Core: git merge/push/rebase/reset/pull/cherry-pick always need approval in the app;
+# guardrail files (this config, agent-hooks/, allowlist, skills/) and ~/.claude.json are read-only for the agent.
+hooks:
+  pre_tool_call:
+    - matcher: "terminal|process_manage|process|execute_code|write_file|patch|skill_manage"
+      command: "/home/slayerkine/.hermes/profiles/kcbuild/agent-hooks/kc-git-approval.py"
+      timeout: 10
+      fail_closed: true

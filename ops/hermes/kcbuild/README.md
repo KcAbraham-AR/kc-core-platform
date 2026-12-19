@@ -5,8 +5,9 @@ Estado (2026-12-19, noche): el hook con el detector integrado está **instalado*
 Esta carpeta guarda la copia versionada. Respaldo de lo anterior:
 `~/backups/kcbuild-agent-hooks-2026-12-19-220112/`.
 
-Pendiente de copiar aquí (Tarea 2): `shell-hooks-allowlist.json` y un extracto de
-`config.yaml` (sección `hooks:` y `terminal.cwd`), sin secretos.
+`shell-hooks-allowlist.json` y `config.kcbuild.extracto.yaml` (secciones
+`terminal` y `hooks` de `config.yaml`, sin credenciales) son copias de referencia
+del perfil instalado; el original sigue en `~/.hermes/profiles/kcbuild/`.
 
 ## Contenido
 
@@ -15,6 +16,8 @@ Pendiente de copiar aquí (Tarea 2): `shell-hooks-allowlist.json` y un extracto 
 | `kc-git-approval.py` | Hook `pre_tool_call` del perfil `kcbuild` (copia de la versión instalada). |
 | `kc_shell_bypass.py` | `find_bypass(cmd)`: devuelve el motivo del bloqueo o `None`. No depende del protocolo de Hermes. Va junto al hook. |
 | `test_kc_shell_bypass.py` | Pruebas del detector con comandos sueltos. |
+| `shell-hooks-allowlist.json` | Copia de la allowlist de hooks del perfil (aprueba el hook por ruta). |
+| `config.kcbuild.extracto.yaml` | Extracto de `config.yaml`: solo `terminal` (con `cwd`) y `hooks`. No es un config completo. |
 | `test_kc_hook_payloads.py` | Pruebas del hook con payloads completos de Hermes (aprobación, bloqueo, permitido, cwd, falla cerrado). |
 
 ## Tarea 1a: el cwd del payload
