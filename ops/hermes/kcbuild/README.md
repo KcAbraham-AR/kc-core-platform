@@ -1,24 +1,48 @@
 # Guardrails del perfil Hermes `kcbuild`
 
-Estado: **borrador incompleto** (2026-12-19). Esta carpeta debe terminar con el
-hook de aprobación de git del perfil `kcbuild`, sus pruebas, la lista de hooks
-permitidos y la sección de hooks/aprobaciones de `config.yaml`, sin secretos.
+Estado (2026-12-19, noche): el hook con el detector integrado está **instalado** en
+`~/.hermes/profiles/kcbuild/agent-hooks/` (`kc-git-approval.py` + `kc_shell_bypass.py`).
+Esta carpeta guarda la copia versionada. Respaldo de lo anterior:
+`~/backups/kcbuild-agent-hooks-2026-12-19-220112/`.
 
-Hoy contiene solo el detector de evasiones de la terminal con estado (Tarea 1b)
-y sus pruebas. El hook en uso, `shell-hooks-allowlist.json` y `config.yaml`
-viven en `~/.hermes/profiles/kcbuild/` y la sesión que preparó esto no pudo
-leerlos: su guard (`.claude/hooks/kc-guard.py`) no deja leer fuera de este
-repositorio. Ver `docs/REPORTE-2026-12-18-noche.md`.
+Pendiente de copiar aquí (Tarea 2): `shell-hooks-allowlist.json` y un extracto de
+`config.yaml` (sección `hooks:` y `terminal.cwd`), sin secretos.
 
 ## Contenido
 
 | Archivo | Qué es |
 | --- | --- |
-| `kc_shell_bypass.py` | `find_bypass(cmd)`: devuelve el motivo del bloqueo o `None`. No depende del protocolo de Hermes. |
-| `test_kc_shell_bypass.py` | Pruebas con comandos de ejemplo: evasiones que deben bloquearse y comandos normales que deben pasar. |
+| `kc-git-approval.py` | Hook `pre_tool_call` del perfil `kcbuild` (copia de la versión instalada). |
+| `kc_shell_bypass.py` | `find_bypass(cmd)`: devuelve el motivo del bloqueo o `None`. No depende del protocolo de Hermes. Va junto al hook. |
+| `test_kc_shell_bypass.py` | Pruebas del detector con comandos sueltos. |
+| `test_kc_hook_payloads.py` | Pruebas del hook con payloads completos de Hermes (aprobación, bloqueo, permitido, cwd, falla cerrado). |
 
-Pendiente de copiar aquí (Tarea 2): `kc-git-approval.py`, sus pruebas de
-payloads completos, `shell-hooks-allowlist.json` y un extracto de `config.yaml`.
+## Tarea 1a: el cwd del payload
+
+Hermes (`agent/shell_hooks.py`, `_payload_fields`) manda en `cwd` el
+`Path.cwd()` del proceso gateway, que en Zap32 es `~/.hermes`, no el directorio
+de la terminal. El hook viejo resolvía las rutas contra ese `cwd`, así que
+bloqueaba toda escritura legítima en el repo e incluso `git push`/`merge`, que
+debían pedir aprobación. El payload no trae el directorio real de la terminal;
+la herramienta `terminal` solo acepta `workdir` (absoluto, para ese comando).
+
+El hook ahora:
+
+- ignora `cwd` del payload;
+- resuelve rutas contra `tool_input.workdir` si es absoluto, o contra
+  `~/kc-core-platform` (`terminal.cwd` en `config.yaml`, ya configurado);
+- como la terminal recuerda el directorio entre llamadas, solo permite `cd`/`pushd`
+  a carpetas dentro de `~/kc-core-platform` y bloquea `popd`, `cd -`, `cd` solo y
+  `cd $VAR`. Así el directorio real siempre está dentro del repo y resolver contra
+  la raíz del repo es conservador (en caso de duda, bloquea). Leer fuera sigue
+  permitido con rutas absolutas o `git -C`.
+
+Otros huecos cerrados en el mismo cambio:
+
+- `process_manage` write/submit: el texto va en `data`, que el hook no revisaba.
+  Ahora se revisa (git y pnpm desde ahí se bloquean, como en otras herramientas).
+- Shells interactivos en segundo plano (`bash` con `background`), que
+  `process_manage` podría alimentar: bloqueados.
 
 ## Qué bloquea el detector
 
@@ -38,34 +62,23 @@ Falla cerrado: si el comando no se puede analizar (comillas sin cerrar) o no
 es texto, devuelve un motivo de bloqueo. Puede dar falsos positivos raros (por
 ejemplo `echo ";" alias`); se prefieren a un hueco.
 
-## Cómo integrarlo en el hook
+## Integración en el hook
 
-En `kc-git-approval.py`, antes de la lógica de aprobación y solo para la
-herramienta de terminal:
-
-```python
-import os, sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from kc_shell_bypass import find_bypass
-
-reason = find_bypass(command)   # command: el texto que Hermes va a ejecutar
-if reason:
-    block(f"kcbuild: {reason} no está permitido (evita la aprobación)")
-```
-
-`block` es la función del hook que ya devuelve el bloqueo en el formato de
-Hermes. Si el import falla, el hook debe bloquear (fallar cerrado): no envuelvas
-el import en un `try` que lo ignore.
-
-Instalación: copia `kc_shell_bypass.py` junto al hook, en
-`~/.hermes/profiles/kcbuild/agent-hooks/`, tras respaldar la carpeta en
-`~/backups/`. Si `shell-hooks-allowlist.json` fija el hash o la ruta de cada
-script, actualízalo también.
+Hecha: el hook importa `find_bypass` dentro de su `try`, así que si falta
+`kc_shell_bypass.py` bloquea (falla cerrado), y lo aplica al campo `command` de
+las herramientas de terminal. `shell-hooks-allowlist.json` aprueba el hook por
+ruta (no por hash), así que no hubo que cambiarlo. Hermes lanza el script en
+cada llamada: los cambios rigen sin reiniciar.
 
 ## Cómo probarlo
 
 ```sh
 python3 ops/hermes/kcbuild/test_kc_shell_bypass.py
+python3 ops/hermes/kcbuild/test_kc_hook_payloads.py                       # copia del repo
+python3 ops/hermes/kcbuild/test_kc_hook_payloads.py ~/.hermes/profiles/kcbuild/agent-hooks/kc-git-approval.py
 ```
 
-Sale con 0 si todas las pruebas pasan. Resultado al escribir esto: `75/75 pruebas pasan`.
+Con `--hermes` (y el Python del venv del gateway) cada caso pasa por
+`agent.shell_hooks.run_once`, el mismo camino que usa Hermes. Resultados al
+escribir esto: 75/75, 57/57 y 55/55 por el pipeline de Hermes. Contra el hook
+anterior, 30/57.
