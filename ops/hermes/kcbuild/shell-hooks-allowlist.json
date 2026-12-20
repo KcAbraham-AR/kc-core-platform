@@ -1,0 +1,8 @@
+{
+  "approvals": [
+    {
+      "event": "pre_tool_call",
+      "command": "/home/slayerkine/.hermes/profiles/kcbuild/agent-hooks/kc-git-approval.py"
+    }
+  ]
+}
